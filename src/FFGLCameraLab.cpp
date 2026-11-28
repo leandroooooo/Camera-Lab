@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 using Microsoft::WRL::ComPtr;
 using namespace ffglex;
@@ -179,7 +180,8 @@ FFResult FFGLCameraLab::SetFloatParameter(unsigned int index, float value)
         return FF_FAIL;
 
     const int maxIndex = devices.empty() ? 0 : static_cast<int>(devices.size()) - 1;
-    const int nextDevice = std::clamp(static_cast<int>(value + 0.5f), 0, maxIndex);
+    const int requested = static_cast<int>(value + 0.5f);
+    const int nextDevice = std::max(0, std::min(requested, maxIndex));
     if (selectedDevice.exchange(nextDevice) != nextDevice)
     {
         std::lock_guard<std::mutex> lock(frameMutex);
