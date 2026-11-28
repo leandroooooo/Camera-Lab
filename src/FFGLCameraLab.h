@@ -13,11 +13,9 @@ class FFGLCameraLab final : public CFFGLPlugin
 public:
     FFGLCameraLab();
     ~FFGLCameraLab() override;
-
     FFResult InitGL(const FFGLViewportStruct* viewport) override;
     FFResult ProcessOpenGL(ProcessOpenGLStruct* data) override;
     FFResult DeInitGL() override;
-
     FFResult SetFloatParameter(unsigned int index, float value) override;
     float GetFloatParameter(unsigned int index) override;
 
@@ -25,9 +23,9 @@ private:
     struct CameraDevice
     {
         std::string name;
-        std::wstring symbolicLink;
+        std::wstring nameWide;
+        std::wstring monikerName;
     };
-
     static std::vector<CameraDevice> EnumerateDevices();
     void StartCapture();
     void StopCapture();
@@ -42,7 +40,6 @@ private:
     unsigned int frameWidth = 0;
     unsigned int frameHeight = 0;
     bool hasFrame = false;
-
     ffglex::FFGLShader shader;
     ffglex::FFGLScreenQuad quad;
     GLuint cameraTexture = 0;
