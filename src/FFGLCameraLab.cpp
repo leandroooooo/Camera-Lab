@@ -34,7 +34,10 @@ in vec2 uv;
 out vec4 fragColor;
 void main()
 {
-    fragColor = texture(cameraImage, vec2(uv.x, 1.0 - uv.y));
+    // Media Foundation RGB32 leaves the unused alpha byte at zero.
+    // Force opaque output so Resolume does not composite the camera as transparent.
+    vec3 cameraColor = texture(cameraImage, vec2(uv.x, 1.0 - uv.y)).rgb;
+    fragColor = vec4(cameraColor, 1.0);
 }
 )";
 }
