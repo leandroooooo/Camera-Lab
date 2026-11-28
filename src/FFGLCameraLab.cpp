@@ -15,6 +15,11 @@ using namespace ffglex;
 
 namespace
 {
+enum CameraLabParam : unsigned int
+{
+    PARAM_CAMERA_DEVICE = 0
+};
+
 const char* vertexShaderCode = R"(
 #version 410 core
 layout(location = 0) in vec4 vPosition;
@@ -34,12 +39,24 @@ in vec2 uv;
 out vec4 fragColor;
 void main()
 {
-    // Media Foundation RGB32 leaves the unused alpha byte at zero.
-    // Force opaque output so Resolume does not composite the camera as transparent.
     vec3 cameraColor = texture(cameraImage, vec2(uv.x, 1.0 - uv.y)).rgb;
     fragColor = vec4(cameraColor, 1.0);
 }
 )";
+
+std::string WideToUtf8(const wchar_t* value)
+{
+    if (!value || !*value)
+        return "Camera sem nome";
+
+    const int required = WideCharToMultiByte(CP_UTF8, 0, value, -1, nullptr, 0, nullptr, nullptr);
+    if (required <= 1)
+        return "Camera sem nome";
+
+    std::string result(static_cast<size_t>(required - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value, -1, result.data(), required, nullptr, nullptr);
+    return result;
+}
 }
 
 static CFFGLPluginInfo PluginInfo(
@@ -47,21 +64,136 @@ static CFFGLPluginInfo PluginInfo(
     "CLB1",
     "Camera Lab",
     2, 1,
-    1, 0,
+    1, 1,
     FF_SOURCE,
-    "Camera source with Windows Media Foundation capture",
+    "Camera source with selectable Windows capture devices",
     "Camera Lab"
 );
 
+std::vector<FFGLCameraLab::CameraDevice> FFGLCameraLab::EnumerateDevices()
+{
+    std::vector<CameraDevice> result;
+
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool uninitializeCom = SUCCEEDED(comResult);
+    HRESULT hr = MFStartup(MF_VERSION);
+    if (FAILED(hr))
+    {
+        if (uninitializeCom) CoUninitialize();
+        return result;
+    }
+
+    ComPtr<IMFAttributes> attributes;
+    IMFActivate** activations = nullptr;
+    UINT32 count = 0;
+
+    hr = MFCreateAttributes(&attributes, 1);
+    if (SUCCEEDED(hr))
+        hr = attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                                 MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+    if (SUCCEEDED(hr))
+        hr = MFEnumDeviceSources(attributes.Get(), &activations, &count);
+
+    if (SUCCEEDED(hr))
+    {
+        for (UINT32 i = 0; i < count; ++i)
+        {
+            CameraDevice device;
+            WCHAR* friendlyName = nullptr;
+            WCHAR* symbolicLink = nullptr;
+            UINT32 friendlyLength = 0;
+            UINT32 linkLength = 0;
+
+            if (SUCCEEDED(activations[i]->GetAllocatedString(
+                    MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &friendlyName, &friendlyLength)))
+            {
+                device.name = WideToUtf8(friendlyName);
+                CoTaskMemFree(friendlyName);
+            }
+
+            if (SUCCEEDED(activations[i]->GetAllocatedString(
+                    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                    &symbolicLink, &linkLength)))
+            {
+                device.symbolicLink.assign(symbolicLink);
+                CoTaskMemFree(symbolicLink);
+            }
+
+            if (!device.symbolicLink.empty())
+            {
+                if (device.name.empty())
+                    device.name = "Camera " + std::to_string(i + 1);
+                result.push_back(std::move(device));
+            }
+        }
+    }
+
+    if (activations)
+    {
+        for (UINT32 i = 0; i < count; ++i)
+            activations[i]->Release();
+        CoTaskMemFree(activations);
+    }
+
+    attributes.Reset();
+    MFShutdown();
+    if (uninitializeCom)
+        CoUninitialize();
+
+    return result;
+}
+
 FFGLCameraLab::FFGLCameraLab()
+    : devices(EnumerateDevices())
 {
     SetMinInputs(0);
     SetMaxInputs(0);
+
+    const unsigned int optionCount = static_cast<unsigned int>(
+        std::max<size_t>(1, devices.size()));
+    SetOptionParamInfo(PARAM_CAMERA_DEVICE, "Camera / Dispositivo", optionCount, 0.0f);
+
+    if (devices.empty())
+    {
+        SetParamElementInfo(PARAM_CAMERA_DEVICE, 0, "Nenhuma camera encontrada", 0.0f);
+    }
+    else
+    {
+        for (unsigned int i = 0; i < devices.size(); ++i)
+            SetParamElementInfo(PARAM_CAMERA_DEVICE, i, devices[i].name.c_str(),
+                                static_cast<float>(i));
+    }
+
+    FFGLLog::LogToHost(("Camera Lab: " + std::to_string(devices.size()) +
+                        " dispositivo(s) de captura encontrado(s).").c_str());
 }
 
 FFGLCameraLab::~FFGLCameraLab()
 {
     StopCapture();
+}
+
+FFResult FFGLCameraLab::SetFloatParameter(unsigned int index, float value)
+{
+    if (index != PARAM_CAMERA_DEVICE)
+        return FF_FAIL;
+
+    const int maxIndex = devices.empty() ? 0 : static_cast<int>(devices.size()) - 1;
+    const int nextDevice = std::clamp(static_cast<int>(value + 0.5f), 0, maxIndex);
+    if (selectedDevice.exchange(nextDevice) != nextDevice)
+    {
+        std::lock_guard<std::mutex> lock(frameMutex);
+        hasFrame = false;
+        latestFrame.clear();
+    }
+    return FF_SUCCESS;
+}
+
+float FFGLCameraLab::GetFloatParameter(unsigned int index)
+{
+    if (index == PARAM_CAMERA_DEVICE)
+        return static_cast<float>(selectedDevice.load());
+    return 0.0f;
 }
 
 FFResult FFGLCameraLab::InitGL(const FFGLViewportStruct* viewport)
@@ -92,7 +224,6 @@ FFResult FFGLCameraLab::InitGL(const FFGLViewportStruct* viewport)
 
     imageLocation = shader.FindUniform("cameraImage");
     StartCapture();
-
     return CFFGLPlugin::InitGL(viewport);
 }
 
@@ -168,7 +299,6 @@ void FFGLCameraLab::StartCapture()
 {
     if (running.exchange(true))
         return;
-
     captureThread = std::thread(&FFGLCameraLab::CaptureLoop, this);
 }
 
@@ -183,71 +313,105 @@ void FFGLCameraLab::CaptureLoop()
 {
     const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool uninitializeCom = SUCCEEDED(comResult);
-
-    HRESULT hr = MFStartup(MF_VERSION);
-    if (FAILED(hr))
+    HRESULT startupResult = MFStartup(MF_VERSION);
+    if (FAILED(startupResult))
     {
         running.store(false);
         if (uninitializeCom) CoUninitialize();
         return;
     }
 
-    ComPtr<IMFAttributes> attributes;
     ComPtr<IMFMediaSource> mediaSource;
     ComPtr<IMFSourceReader> reader;
-    IMFActivate** devices = nullptr;
-    UINT32 deviceCount = 0;
+    int activeDevice = -1;
+    unsigned int width = 0;
+    unsigned int height = 0;
 
-    hr = MFCreateAttributes(&attributes, 1);
-    if (SUCCEEDED(hr))
-        hr = attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
-                                 MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
-    if (SUCCEEDED(hr))
-        hr = MFEnumDeviceSources(attributes.Get(), &devices, &deviceCount);
-
-    if (SUCCEEDED(hr) && deviceCount > 0)
-        hr = devices[0]->ActivateObject(IID_PPV_ARGS(&mediaSource));
-
-    if (devices)
+    while (running.load())
     {
-        for (UINT32 i = 0; i < deviceCount; ++i)
-            devices[i]->Release();
-        CoTaskMemFree(devices);
-    }
+        const int requestedDevice = selectedDevice.load();
+        if (requestedDevice != activeDevice)
+        {
+            reader.Reset();
+            if (mediaSource)
+                mediaSource->Shutdown();
+            mediaSource.Reset();
+            width = height = 0;
+            activeDevice = requestedDevice;
 
-    if (SUCCEEDED(hr))
-        hr = MFCreateSourceReaderFromMediaSource(mediaSource.Get(), nullptr, &reader);
+            if (activeDevice >= 0 && activeDevice < static_cast<int>(devices.size()))
+            {
+                ComPtr<IMFAttributes> attributes;
+                HRESULT hr = MFCreateAttributes(&attributes, 2);
+                if (SUCCEEDED(hr))
+                    hr = attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                                             MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+                if (SUCCEEDED(hr))
+                    hr = attributes->SetString(
+                        MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                        devices[activeDevice].symbolicLink.c_str());
+                if (SUCCEEDED(hr))
+                    hr = MFCreateDeviceSource(attributes.Get(), &mediaSource);
+                if (SUCCEEDED(hr))
+                    hr = MFCreateSourceReaderFromMediaSource(mediaSource.Get(), nullptr, &reader);
 
-    ComPtr<IMFMediaType> outputType;
-    if (SUCCEEDED(hr))
-        hr = MFCreateMediaType(&outputType);
-    if (SUCCEEDED(hr))
-        hr = outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    if (SUCCEEDED(hr))
-        hr = outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-    if (SUCCEEDED(hr))
-        hr = reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,
-                                         nullptr, outputType.Get());
+                ComPtr<IMFMediaType> outputType;
+                if (SUCCEEDED(hr))
+                    hr = MFCreateMediaType(&outputType);
+                if (SUCCEEDED(hr))
+                    hr = outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+                if (SUCCEEDED(hr))
+                    hr = outputType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+                if (SUCCEEDED(hr))
+                    hr = reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                                                     nullptr, outputType.Get());
 
-    ComPtr<IMFMediaType> actualType;
-    UINT32 width = 0;
-    UINT32 height = 0;
-    if (SUCCEEDED(hr))
-        hr = reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &actualType);
-    if (SUCCEEDED(hr))
-        hr = MFGetAttributeSize(actualType.Get(), MF_MT_FRAME_SIZE, &width, &height);
+                ComPtr<IMFMediaType> actualType;
+                if (SUCCEEDED(hr))
+                    hr = reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                                                     &actualType);
+                if (SUCCEEDED(hr))
+                    hr = MFGetAttributeSize(actualType.Get(), MF_MT_FRAME_SIZE, &width, &height);
 
-    while (running.load() && SUCCEEDED(hr) && width > 0 && height > 0)
-    {
+                if (FAILED(hr))
+                {
+                    reader.Reset();
+                    if (mediaSource)
+                        mediaSource->Shutdown();
+                    mediaSource.Reset();
+                    width = height = 0;
+                    FFGLLog::LogToHost(("Camera Lab: nao foi possivel abrir " +
+                                        devices[activeDevice].name).c_str());
+                }
+                else
+                {
+                    FFGLLog::LogToHost(("Camera Lab: usando " +
+                                        devices[activeDevice].name).c_str());
+                }
+            }
+        }
+
+        if (!reader || width == 0 || height == 0)
+        {
+            Sleep(50);
+            continue;
+        }
+
         DWORD streamIndex = 0;
         DWORD flags = 0;
         LONGLONG timestamp = 0;
         ComPtr<IMFSample> sample;
-
-        hr = reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0,
-                                &streamIndex, &flags, &timestamp, &sample);
+        HRESULT hr = reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0,
+                                        &streamIndex, &flags, &timestamp, &sample);
         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM))
-            break;
+        {
+            reader.Reset();
+            if (mediaSource)
+                mediaSource->Shutdown();
+            mediaSource.Reset();
+            activeDevice = -1;
+            continue;
+        }
 
         if (!sample)
             continue;
@@ -268,7 +432,6 @@ void FFGLCameraLab::CaptureLoop()
             {
                 std::vector<std::uint8_t> copy(required);
                 std::memcpy(copy.data(), bytes, required);
-
                 std::lock_guard<std::mutex> lock(frameMutex);
                 latestFrame.swap(copy);
                 frameWidth = width;
@@ -280,8 +443,9 @@ void FFGLCameraLab::CaptureLoop()
     }
 
     reader.Reset();
+    if (mediaSource)
+        mediaSource->Shutdown();
     mediaSource.Reset();
-    attributes.Reset();
     MFShutdown();
 
     {
