@@ -54,9 +54,9 @@ std::string WideToUtf8(const wchar_t* value)
     if (required <= 1)
         return "Camera sem nome";
 
-    std::string result(static_cast<size_t>(required - 1), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, value, -1, result.data(), required, nullptr, nullptr);
-    return result;
+    std::vector<char> buffer(static_cast<size_t>(required), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value, -1, buffer.data(), required, nullptr, nullptr);
+    return std::string(buffer.data());
 }
 }
 
