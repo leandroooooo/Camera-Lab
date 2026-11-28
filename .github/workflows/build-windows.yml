@@ -1,0 +1,52 @@
+name: Build Camera Lab (Windows)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Camera Lab
+        uses: actions/checkout@v4
+
+      - name: Checkout official Resolume FFGL SDK
+        shell: pwsh
+        run: git clone --depth 1 https://github.com/resolume/ffgl.git external/ffgl
+
+      - name: Prepare Camera Lab plugin in SDK project
+        shell: pwsh
+        run: |
+          $sdk = Join-Path $PWD "external/ffgl"
+          $pluginDir = Join-Path $sdk "source/plugins/CameraLab"
+          New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
+          Copy-Item "src/FFGLCameraLab.h" $pluginDir
+          Copy-Item "src/FFGLCameraLab.cpp" $pluginDir
+
+          $project = Join-Path $sdk "build/windows/CameraLab.vcxproj"
+          Copy-Item (Join-Path $sdk "build/windows/Gradient.vcxproj") $project
+          $xml = Get-Content $project -Raw
+          $xml = $xml.Replace("Gradients", "CameraLab")
+          $xml = $xml.Replace("FFGLGradients", "FFGLCameraLab")
+          $xml = $xml.Replace("AVFFGLADDSUBTRACT_EXPORTS", "CAMERALAB_EXPORTS")
+          $xml = $xml.Replace("OpenGL32.lib;%(AdditionalDependencies)", "OpenGL32.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;%(AdditionalDependencies)")
+          Set-Content -Path $project -Value $xml -Encoding utf8
+
+      - name: Add MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build x64 Release
+        shell: pwsh
+        run: |
+          msbuild "external/ffgl/build/windows/CameraLab.vcxproj" /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+
+      - name: Upload plugin DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: Camera-Lab-Windows-x64
+          path: external/ffgl/binaries/x64/Release/CameraLab.dll
+          if-no-files-found: error
