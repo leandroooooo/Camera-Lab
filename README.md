@@ -35,3 +35,11 @@ Usar uma webcam ou câmera USB como uma fonte selecionável dentro do Resolume, 
 - Windows 10/11 de 64 bits.
 
 A compatibilidade será confirmada durante os testes no Resolume. Os recursos listados são objetivos de desenvolvimento, não funcionalidades já disponíveis.
+
+## Primeira implementação FFGL
+
+O código inicial da fonte está em `src/FFGLCameraLab.cpp` e `src/FFGLCameraLab.h`. A compilação automatizada usa o exemplo oficial **Gradients** do SDK como base de projeto e integra a captura da primeira câmera disponível via Windows Media Foundation.
+
+**Limitação desta etapa:** a seleção entre várias câmeras e os controles de imagem ainda serão adicionados depois. A câmera inicial é a primeira câmera de vídeo enumerada pelo Windows. O plugin só deve ser considerado pronto após o build do GitHub Actions e o teste real no Arena 7.22.
+
+O workflow publica a DLL como artefato do GitHub Actions quando a compilação termina com sucesso.
