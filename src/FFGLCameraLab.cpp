@@ -1,6 +1,7 @@
-#include "FFGLCameraLab.h"
-
+// Windows.h must precede FFGLSDK/COM headers so MSG and LPMSG are declared.
 #include <Windows.h>
+
+#include "FFGLCameraLab.h"
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
