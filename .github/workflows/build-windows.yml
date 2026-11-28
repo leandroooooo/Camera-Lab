@@ -33,7 +33,7 @@ jobs:
           $xml = $xml.Replace("Gradients", "CameraLab")
           $xml = $xml.Replace("FFGLGradients", "FFGLCameraLab")
           $xml = $xml.Replace("AVFFGLADDSUBTRACT_EXPORTS", "CAMERALAB_EXPORTS")
-          $xml = $xml.Replace("OpenGL32.lib;%(AdditionalDependencies)", "OpenGL32.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;%(AdditionalDependencies)")
+          $xml = $xml.Replace("OpenGL32.lib;%(AdditionalDependencies)", "OpenGL32.lib;mf.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;%(AdditionalDependencies)")
           Set-Content -Path $project -Value $xml -Encoding utf8
 
       - name: Add MSBuild
