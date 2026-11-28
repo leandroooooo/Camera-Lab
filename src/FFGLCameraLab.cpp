@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstring>
 #include <utility>
+#include <sstream>
 
 using Microsoft::WRL::ComPtr;
 using namespace ffglex;
@@ -331,6 +332,7 @@ void FFGLCameraLab::CaptureLoop()
     int activeDevice = -1;
     unsigned int width = 0;
     unsigned int height = 0;
+    bool loggedFirstFrame = false;
 
     while (running.load())
     {
@@ -342,12 +344,13 @@ void FFGLCameraLab::CaptureLoop()
                 mediaSource->Shutdown();
             mediaSource.Reset();
             width = height = 0;
+            loggedFirstFrame = false;
             activeDevice = requestedDevice;
 
             if (activeDevice >= 0 && activeDevice < static_cast<int>(devices.size()))
             {
                 ComPtr<IMFAttributes> attributes;
-                HRESULT hr = MFCreateAttributes(&attributes, 2);
+                HRESULT hr = MFCreateAttributes(&attributes, 4);
                 if (SUCCEEDED(hr))
                     hr = attributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
                                              MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
@@ -355,6 +358,10 @@ void FFGLCameraLab::CaptureLoop()
                     hr = attributes->SetString(
                         MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
                         devices[activeDevice].symbolicLink.c_str());
+                if (SUCCEEDED(hr))
+                    hr = attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+                if (SUCCEEDED(hr))
+                    hr = attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, FALSE);
                 if (SUCCEEDED(hr))
                     hr = MFCreateDeviceSource(attributes.Get(), &mediaSource);
                 if (SUCCEEDED(hr))
@@ -385,8 +392,9 @@ void FFGLCameraLab::CaptureLoop()
                         mediaSource->Shutdown();
                     mediaSource.Reset();
                     width = height = 0;
-                    FFGLLog::LogToHost(("Camera Lab: nao foi possivel abrir " +
-                                        devices[activeDevice].name).c_str());
+                    FFGLLog::LogToHost(("Camera Lab: falha ao abrir " +
+                                        devices[activeDevice].name + " (HRESULT " +
+                                        std::to_string(static_cast<long>(hr)) + ")").c_str());
                 }
                 else
                 {
@@ -410,6 +418,9 @@ void FFGLCameraLab::CaptureLoop()
                                         &streamIndex, &flags, &timestamp, &sample);
         if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM))
         {
+            FFGLLog::LogToHost(("Camera Lab: ReadSample falhou (HRESULT " +
+                                std::to_string(static_cast<long>(hr)) + ", flags " +
+                                std::to_string(flags) + ")").c_str());
             reader.Reset();
             if (mediaSource)
                 mediaSource->Shutdown();
@@ -442,6 +453,20 @@ void FFGLCameraLab::CaptureLoop()
                 frameWidth = width;
                 frameHeight = height;
                 hasFrame = true;
+                if (!loggedFirstFrame)
+                {
+                    FFGLLog::LogToHost(("Camera Lab: primeiro quadro recebido " +
+                                        std::to_string(width) + "x" +
+                                        std::to_string(height) + ", bytes " +
+                                        std::to_string(currentLength)).c_str());
+                    loggedFirstFrame = true;
+                }
+            }
+            else if (!loggedFirstFrame)
+            {
+                FFGLLog::LogToHost(("Camera Lab: quadro menor que o esperado (recebido " +
+                                    std::to_string(currentLength) + ", esperado " +
+                                    std::to_string(required) + ")").c_str());
             }
             buffer->Unlock();
         }
