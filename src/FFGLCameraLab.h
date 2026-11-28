@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -17,11 +18,23 @@ public:
     FFResult ProcessOpenGL(ProcessOpenGLStruct* data) override;
     FFResult DeInitGL() override;
 
+    FFResult SetFloatParameter(unsigned int index, float value) override;
+    float GetFloatParameter(unsigned int index) override;
+
 private:
+    struct CameraDevice
+    {
+        std::string name;
+        std::wstring symbolicLink;
+    };
+
+    static std::vector<CameraDevice> EnumerateDevices();
     void StartCapture();
     void StopCapture();
     void CaptureLoop();
 
+    std::vector<CameraDevice> devices;
+    std::atomic<int> selectedDevice{0};
     std::atomic<bool> running{false};
     std::thread captureThread;
     std::mutex frameMutex;
