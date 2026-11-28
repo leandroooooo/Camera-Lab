@@ -1,4 +1,7 @@
 // Windows.h must precede FFGLSDK/COM headers so MSG and LPMSG are declared.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <Windows.h>
 
 #include "FFGLCameraLab.h"
